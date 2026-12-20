@@ -9,7 +9,6 @@ import pollRoutes from './routes/polls';
 import { setupPollHandlers } from './socket/pollHandlers';
 import Poll from './models/Poll';
 import { PollState } from './types/poll';
-import { socketAuth } from './middleware/socketAuth';
 import { serializePoll } from './utils/serializers';
 
 dotenv.config();
@@ -53,10 +52,7 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Apply socket authentication
-io.use(socketAuth);
-
-// Setup Socket.IO handlers
+// Setup Socket.IO handlers (registers socketAuth middleware once, inside)
 setupPollHandlers(io);
 
 // Check and end expired polls periodically
@@ -132,7 +128,7 @@ app.use((err: Error, req: express.Request, res: express.Response, next: express.
 });
 
 // Start server
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 httpServer.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });

@@ -1,29 +1,47 @@
-# Socket Polling Project
+# Live Polling: Kahoot-style classroom polls over WebSockets
 
-A real-time polling application that allows teachers to create and manage polls while students can participate and view results instantly.
+**A teacher launches a question and every student's screen lights up in the same instant. Votes stream back live, one per student, enforced server-side.**
 
-## Features
+[![CI](https://github.com/myselfshravan/socket-polling-project/actions/workflows/ci.yml/badge.svg)](https://github.com/myselfshravan/socket-polling-project/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![TypeScript](https://img.shields.io/badge/TypeScript-end--to--end-3178C6)
+![Socket.IO](https://img.shields.io/badge/Socket.IO-realtime-010101)
 
-### Teacher Features
-- Create and manage polls with multiple options
-- Control poll visibility (draft/live/ended)
-- Only one active poll at a time
-- Real-time monitoring of student responses
-- Automatic poll expiration
+**Live demo:** [socket-polling.vercel.app](https://socket-polling.vercel.app) · **Video:** [youtu.be/V4UdyHtNldE](https://youtu.be/V4UdyHtNldE)
 
-### Student Features
-- Automatic poll notifications when a poll goes live
-- Real-time response submission
-- Instant view of poll results
-- Single response per poll
-- Immediate feedback after voting
+Live Polling is a full-stack, real-time classroom polling system: React + Socket.IO on the front, Express + Socket.IO + MongoDB on the back, TypeScript end to end. Teachers draft, launch and close polls. Students get pushed the live question, vote once, and watch the live result bars move as the class votes.
 
-### Technical Features
-- Real-time WebSocket communication
-- JWT-based authentication
-- Role-based access control (teacher/student)
-- Automatic reconnection handling
-- Session management
+## Why it's cool
+
+- **Real push, no refresh.** Every state change (`poll-created`, `poll-activated`, `poll-updated`, `poll-ended`) is pushed over a WebSocket the moment it happens.
+- **One live poll at a time, guaranteed.** Activating a poll atomically ends whatever was live, at the database layer.
+- **Fair voting.** One vote per student, valid options only, live polls only. The server enforces every rule, not the client.
+- **Role-aware rooms.** Teachers and students join separate Socket.IO rooms, so teachers get a richer telemetry stream (`poll-status`: voters, totals, active connections).
+- **Production habits.** JWT sessions with auto-refresh, keep-alive pings, graceful shutdown that closes live polls, a health endpoint, and CI on every push.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant T as Teacher (React)
+    participant S as Server (Express + Socket.IO)
+    participant DB as MongoDB
+    participant St as Students (React)
+    T->>S: create-poll {question, options}
+    S->>DB: save (state: draft)
+    S-->>T: poll-created
+    T->>S: activate-poll {id}
+    S->>DB: end any live poll, set this one live
+    S-->>St: poll-activated (broadcast)
+    St->>S: submit-vote {pollId, option}
+    S->>DB: addVote (one per student, valid option)
+    S-->>T: poll-updated + poll-status
+    S-->>St: poll-updated (live results)
+    T->>S: end-poll {id}
+    S-->>St: poll-ended (final results)
+```
+
+Authentication happens in the Socket.IO handshake (`socket.handshake.auth.token`). The server verifies the token, attaches the user, and joins them to a `teacher` or `student` room. Teacher-only and student-only events are gated server-side.
 
 ## Video Demonstration
 [![Watch the video](https://img.youtube.com/vi/V4UdyHtNldE/0.jpg)](https://youtu.be/V4UdyHtNldE)
@@ -41,149 +59,74 @@ Or click the link: [https://youtu.be/V4UdyHtNldE](https://youtu.be/V4UdyHtNldE)
 <img width="100%" alt="image" src="https://github.com/user-attachments/assets/e3395c22-fa01-453e-a447-5f237ef89516" />
 <img width="100%" alt="image" src="https://github.com/user-attachments/assets/d2c70327-37ff-4482-84f0-7f7a14a6f3f3" />
 
+## Quickstart
 
-## Tech Stack
+You need Node.js 18+ and a MongoDB (a local `mongod`, Docker `mongo`, or a free Atlas cluster).
 
-### Frontend
-- React 18 with TypeScript
-- Vite as the build tool
-- React Router for navigation
-- Socket.io client for real-time communication
-- Axios for HTTP requests
-- Shadcn UI (Radix UI) components
-- TailwindCSS for styling
-- React Hook Form for form handling
-
-### Backend
-- Node.js with Express
-- TypeScript
-- Socket.io for real-time communication
-- MongoDB with Mongoose
-- JWT for authentication
-- Role-based middleware
-
-## Prerequisites
-- Node.js 16+
-- MongoDB 5+
-
-## Getting Started
-
-### Backend Setup
 ```bash
-# Navigate to server directory
+git clone https://github.com/myselfshravan/socket-polling-project.git
+cd socket-polling-project
+
+# 1. Backend on :5001
 cd server
-
-# Install dependencies
+cp .env.example .env        # set MONGODB_URI and JWT_SECRET
 npm install
+npm run dev
 
-# Set up environment variables
+# 2. Frontend on :8080 (new terminal)
+cd client
 cp .env.example .env
-# Edit .env with your configuration:
-# PORT=5001
-# MONGODB_URI=your_mongodb_connection_string
-# NODE_ENV=development
-# JWT_SECRET=your_jwt_secret
-# CORS_ORIGIN=http://localhost:8080
-
-# Start development server
+npm install
 npm run dev
 ```
 
-### Frontend Setup
+Open http://localhost:8080 in two windows. Join as a **teacher** in one and as a **student** in the other, then launch a poll.
+
+### Checks
+
 ```bash
-# Navigate to client directory
-cd client
-
-# Install dependencies
-npm install
-
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your configuration:
-# VITE_API_URL=http://localhost:5001
-# VITE_SOCKET_URL=http://localhost:5001
-
-# Start development server
-npm run dev
+cd server && npm run build && npm test             # tsc + node:test suite
+cd client && npm run lint && npm run typecheck && npm run build
 ```
 
-## Project Structure
+## API
+
+| REST | Purpose |
+| --- | --- |
+| `GET /api/polls` | Teachers get every poll; students get the live one |
+| `GET /api/polls/:id` | One poll (students only while it's live) |
+| `GET /api/polls/:id/results` | Results (students must vote first while it's live) |
+| `GET /health` | Status + live socket connection count |
+
+| Socket event | Direction | Who |
+| --- | --- | --- |
+| `create-poll`, `activate-poll`, `end-poll` | client → server | teacher |
+| `submit-vote` | client → server | student |
+| `poll-created`, `poll-status` | server → client | teachers |
+| `poll-activated`, `poll-updated`, `poll-ended` | server → client | everyone |
+| `token-refresh`, `connection-status`, `error` | server → client | the caller |
+
+More detail: [API.md](API.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Project structure
 
 ```
-.
-├── client/                 # Frontend application
-│   ├── src/
-│   │   ├── components/     # React components
-│   │   ├── contexts/       # React context providers
-│   │   ├── hooks/          # Custom hooks
-│   │   ├── pages/          # Page components
-│   │   ├── services/       # API and socket services
-│   │   └── types/          # TypeScript types
-│   ├── .env                # Environment variables
-│   └── vite.config.ts      # Vite configuration
-│
-├── server/                 # Backend application
-│   ├── src/
-│   │   ├── config/         # Configuration
-│   │   ├── middleware/     # Express and Socket.io middleware
-│   │   ├── models/         # Mongoose models
-│   │   ├── routes/         # API routes
-│   │   ├── socket/         # WebSocket handlers
-│   │   ├── types/          # TypeScript types
-│   │   └── utils/          # Utility functions
-│   ├── .env                # Environment variables
-│   └── server.ts           # Main server file
-│
-└── vercel.json             # Vercel deployment configuration
+client/   React 18 + Vite + shadcn/ui + Tailwind, Socket.IO client
+server/   Express + Socket.IO + Mongoose, TypeScript
+  src/socket/pollHandlers.ts   realtime event handlers
+  src/models/Poll.ts           poll state machine + vote rules
+  src/middleware/socketAuth.ts handshake auth, rooms, keep-alive
+  test/                        node:test suite (auth + vote rules)
 ```
 
-## Development
+## Tech stack
 
-### Building for Production
+**Frontend:** React 18, TypeScript, Vite, Socket.IO client, React Router, Axios, shadcn/ui (Radix), Tailwind CSS
 
-#### Backend
-```bash
-cd server
-npm run build
-```
+**Backend:** Node.js, Express, Socket.IO, MongoDB + Mongoose, JSON Web Tokens, TypeScript
 
-#### Frontend
-```bash
-cd client
-npm run build
-```
-
-### Deployment
-
-The application is configured for deployment on Vercel. The `vercel.json` file in the root directory handles client-side routing for the SPA.
-
-## API Endpoints
-
-- `GET /api/polls` - Get all polls (teachers see all, students see only active)
-- `GET /api/polls/:id` - Get a specific poll
-- `GET /api/polls/:id/results` - Get poll results
-- `GET /health` - Health check endpoint
-
-## Socket Events
-
-### Client to Server
-- `create-poll` - Create a new poll (teachers only)
-- `activate-poll` - Activate a poll (teachers only)
-- `end-poll` - End a poll (teachers only)
-- `submit-vote` - Submit a vote (students only)
-
-### Server to Client
-- `poll-created` - A new poll has been created
-- `poll-activated` - A poll has been activated
-- `poll-ended` - A poll has been ended
-- `poll-updated` - Poll results have been updated
-- `connection-status` - Connection status updates
-- `error` - Error messages
-
-## Authentication
-
-The application uses a simple JWT-based authentication system. Users can log in as either a teacher or a student, and their role determines what actions they can perform.
+**Tooling:** ESLint, node:test + ts-node, GitHub Actions, Vercel
 
 ## License
 
-This project is licensed under the ISC License.
+[MIT](LICENSE) © Shravan Revanna
