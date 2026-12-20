@@ -28,10 +28,7 @@ export const setupPollHandlers = (io: Server) => {
       });
     }
 
-    // Handle ping
-    socket.on('pong', () => {
-      socket.emit('connection-status', { status: 'connected' });
-    });
+    // ping/pong keep-alive is handled in socketAuth
 
     // Create new poll (teachers only)
     socket.on('create-poll', async (pollData: CreatePollDto) => {
